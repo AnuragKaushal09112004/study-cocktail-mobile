@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Study Cocktail Mobile</title>
+    <style>
+        body { 
+            background-color: #1a1a1a; 
+            color: #1aff1a; 
+            font-family: 'Courier New', Courier, monospace; 
+            padding: 20px; 
+            margin: 0;
+        }
+        h2, h3 { color: #1aff1a; text-align: center; border-bottom: 1px solid #1aff1a; padding-bottom: 10px; margin-bottom: 20px;}
+        
+        .task-card { 
+            display: flex;
+            align-items: center;
+            background-color: #2b2b2b; 
+            padding: 15px; 
+            margin-bottom: 10px; 
+            border: 1px solid #1aff1a; 
+            border-radius: 5px; 
+        }
+        .task-card input[type="checkbox"] {
+            transform: scale(1.5);
+            margin-right: 15px;
+            accent-color: #1aff1a;
+        }
+        .task-info { flex-grow: 1; line-height: 1.4; }
+        .task-card strong { font-size: 1.1rem; }
+        
+        /* Styles for Text-Only Suggested Blocks */
+        .block-card {
+            background-color: #1e1e1e;
+            padding: 15px;
+            margin-bottom: 10px;
+            border-left: 4px solid #f1c40f; /* Gold accent to differentiate */
+            border-radius: 3px;
+            line-height: 1.5;
+        }
+        .block-card h4 {
+            margin: 0 0 10px 0;
+            color: #f1c40f;
+            font-size: 1.1rem;
+        }
+        .block-card ul {
+            margin: 0;
+            padding-left: 20px;
+            color: #ddd;
+            font-size: 0.95rem;
+        }
+        .block-card li { margin-bottom: 6px; }
+
+        /* Styles for Finished Sessions */
+        .session-card {
+            background-color: #2b2b2b;
+            padding: 15px;
+            margin-bottom: 10px;
+            border: 1px solid #3498db;
+            border-radius: 5px;
+            color: #3498db;
+            line-height: 1.4;
+        }
+        .session-header {
+            display: flex;
+            justify-content: space-between;
+            border-bottom: 1px solid #3498db;
+            padding-bottom: 10px;
+            margin-bottom: 10px;
+        }
+        .session-details {
+            margin: 0;
+            padding-left: 20px;
+            font-size: 0.95rem;
+            color: #ddd;
+        }
+        .session-details li { margin-bottom: 8px; }
+        .session-details small { color: #aaa; }
+
+        .btn { 
+            background-color: transparent; 
+            border: 1px solid #1aff1a; 
+            color: #1aff1a; 
+            padding: 15px; 
+            width: 100%; 
+            border-radius: 5px; 
+            font-weight: bold; 
+            font-size: 1.1rem; 
+            margin-top: 10px; 
+            cursor: pointer; 
+            font-family: inherit;
+        }
+        .btn:active { background-color: #1aff1a; color: #000; }
+        .btn-red { border-color: #ff4c4c; color: #ff4c4c; }
+        .btn-red:active { background-color: #ff4c4c; color: #000; }
+        
+        #timer-view { display: none; text-align: center; margin-top: 30px; }
+        #current-task-name { font-size: 1.3rem; border: none; margin-bottom: 5px; }
+        #time-display { font-size: 3rem; font-weight: bold; margin: 20px 0; }
+        .stats { font-size: 1rem; line-height: 1.6; margin-bottom: 30px; font-weight: bold; }
+        .controls { display: flex; gap: 10px; justify-content: space-between; }
+        .controls .btn { margin-top: 0; padding: 15px 5px; font-size: 1rem; }
+    </style>
+</head>
+<body>
+    <div id="list-view">
+        <h2 style="color: #f1c40f; border-bottom: 1px solid #f1c40f;">Blocks Chart</h2>
+        <div id="blocks-container">Loading blocks...</div>
+
+        <h2 style="margin-top: 40px;">Sessions Control</h2>
+        <div id="tasks-container">Loading...</div>
+        <button class="btn" id="start-btn" style="display:none;" onclick="startSession()">Start Selected Session</button>
+
+        <h2 style="margin-top: 40px; color: #3498db; border-bottom: 1px solid #3498db;">Finished Sessions</h2>
+        <div id="sessions-container">Loading...</div>
+    </div>
+
+    <div id="timer-view">
+        <h3 id="current-task-name">Current Task: Waiting...</h3>
+        <div id="time-display">00:00:00 / 00:00:00</div>
+        <div class="stats" id="stats-display">
+            Planned: 00:00:00 | Session Time: 00:00:00<br>Net Balance: +00:00:00
+        </div>
+        <div class="controls">
+            <button class="btn" id="pause-btn" onclick="togglePause()">Pause</button>
+            <button class="btn" onclick="completeCurrentTask(false)">Skip / Next</button>
+            <button class="btn btn-red" onclick="completeCurrentTask(true)">Stop</button>
+        </div>
+    </div>
+
+    <script>
+        const FIREBASE_BASE_URL = "https://stud-5ffb5-default-rtdb.firebaseio.com";
+        const FIREBASE_QUEUE_URL = `${FIREBASE_BASE_URL}/queue.json`;
+        const FIREBASE_BLOCKS_URL = `${FIREBASE_BASE_URL}/blocks.json`;
+        const FIREBASE_SESSIONS_URL = `${FIREBASE_BASE_URL}/mobile_sessions.json`;
+        
+        let fetchedTasks = {};
+        let queue = [];
+        let sessionRecords = [];
+        
+        let totalPlanned = 0;
+        let currentTaskIndex = 0;
+        let currentTask = null;
+        let runningSeconds = 0;
+        let isPaused = false;
+        let timerInterval = null;
+
+        function formatHM(secs) {
+            const sign = secs < 0 ? "-" : "";
+            const absSecs = Math.abs(secs);
+            const h = Math.floor(absSecs / 3600).toString().padStart(2, '0');
+            const m = Math.floor((absSecs % 3600) / 60).toString().padStart(2, '0');
+            const s = (absSecs % 60).toString().padStart(2, '0');
+            return `${sign}${h}:${m}:${s}`;
+        }
+
+        async function loadBlocks() {
+            try {
+                const res = await fetch(FIREBASE_BLOCKS_URL);
+                const blocks = await res.json();
+                const container = document.getElementById('blocks-container');
+                container.innerHTML = '';
+                
+                if (!blocks || blocks.length === 0) {
+                    container.innerHTML = '<p style="text-align: center; color: #888;">No suggested blocks generated for today.</p>';
+                    return;
+                }
+                
+                blocks.forEach(b => {
+                    const div = document.createElement('div');
+                    div.className = 'block-card';
+                    const listItems = b.tasks.map(t => `<li>${t}</li>`).join('');
+                    
+                    div.innerHTML = `
+                        <h4>${b.title}</h4>
+                        <ul>${listItems}</ul>
+                    `;
+                    container.appendChild(div);
+                });
+            } catch (err) {
+                document.getElementById('blocks-container').innerHTML = '<p>Error loading blocks.</p>';
+            }
+        }
+
+        async function loadTasks() {
+            try {
+                const res = await fetch(FIREBASE_QUEUE_URL);
+                fetchedTasks = await res.json();
+            } catch (err) {
+                document.getElementById('tasks-container').innerHTML = '<p>Connection Error.</p>';
+                return;
+            }
+
+            const container = document.getElementById('tasks-container');
+            container.innerHTML = '';
+            
+            if (!fetchedTasks) {
+                container.innerHTML = '<p style="text-align: center; color: #888;">No topics pushed to mobile! Push from your PC.</p>';
+                document.getElementById('start-btn').style.display = 'none';
+                return;
+            }
+            
+            const keys = Object.keys(fetchedTasks);
+            keys.forEach(k => {
+                const t = fetchedTasks[k];
+                const div = document.createElement('div');
+                div.className = 'task-card';
+                div.innerHTML = `
+                    <input type="checkbox" class="task-checkbox" value="${k}">
+                    <div class="task-info">
+                        <strong>[${t.task_type}] ${t.subject} - ${t.chapter}</strong><br>
+                        ${t.topic} <br>
+                        <small>Allocated: ${formatHM(t.allocated)}</small>
+                    </div>
+                `;
+                container.appendChild(div);
+            });
+            
+            document.getElementById('start-btn').style.display = keys.length > 0 ? 'block' : 'none';
+        }
+
+        async function loadSessions() {
+            try {
+                const res = await fetch(FIREBASE_SESSIONS_URL);
+                const data = await res.json();
+                const container = document.getElementById('sessions-container');
+                container.innerHTML = '';
+                
+                if (!data) {
+                    container.innerHTML = '<p style="text-align: center; color: #888;">No finished sessions yet.</p>';
+                    return;
+                }
+                
+                // Show latest sessions first
+                Object.keys(data).reverse().forEach(key => { 
+                    const session = data[key];
+                    let totalActual = 0;
+                    let detailsList = '';
+                    
+                    if (session.details) {
+                        session.details.forEach(d => {
+                            totalActual += d.actual;
+                            let sign = d.diff >= 0 ? "+" : "";
+                            detailsList += `<li>${d.topic} <br><small>Actual: ${formatHM(d.actual)} &nbsp;|&nbsp; Balance: ${sign}${formatHM(d.diff)}</small></li>`;
+                        });
+                    }
+                    
+                    const div = document.createElement('div');
+                    div.className = 'session-card';
+                    div.innerHTML = `
+                        <div class="session-header">
+                            <strong>Session Record</strong>
+                            <span class="session-time">Total: ${formatHM(totalActual)}</span>
+                        </div>
+                        <ul class="session-details">
+                            ${detailsList}
+                        </ul>
+                    `;
+                    container.appendChild(div);
+                });
+                
+            } catch (err) {
+                document.getElementById('sessions-container').innerHTML = '<p>Connection Error loading sessions.</p>';
+            }
+        }
+
+        function startSession() {
+            const checkboxes = document.querySelectorAll('.task-checkbox:checked');
+            if (checkboxes.length === 0) {
+                alert("Please select at least one topic to cluster into a session.");
+                return;
+            }
+
+            queue = Array.from(checkboxes).map(cb => fetchedTasks[cb.value]);
+            totalPlanned = queue.reduce((sum, t) => sum + t.allocated, 0);
+            sessionRecords = [];
+            currentTaskIndex = 0;
+            
+            document.getElementById('list-view').style.display = 'none';
+            document.getElementById('timer-view').style.display = 'block';
+            
+            startNextTask();
+        }
+
+        function startNextTask() {
+            if (currentTaskIndex >= queue.length) {
+                endSession();
+                return;
+            }
+
+            currentTask = queue[currentTaskIndex];
+            document.getElementById('current-task-name').innerText = `Current Task: ${currentTask.topic}`;
+            runningSeconds = 0;
+            isPaused = false;
+            document.getElementById('pause-btn').innerText = "Pause";
+            
+            updateTimerDisplay();
+            if (timerInterval) clearInterval(timerInterval);
+            timerInterval = setInterval(tick, 1000);
+        }
+
+        function tick() {
+            if (isPaused) return;
+            runningSeconds++;
+            updateTimerDisplay();
+        }
+
+        function updateTimerDisplay() {
+            const display = document.getElementById('time-display');
+            display.innerText = `${formatHM(runningSeconds)} / ${formatHM(currentTask.allocated)}`;
+            
+            if (runningSeconds > currentTask.allocated) {
+                display.style.color = "#ff4c4c"; 
+            } else {
+                display.style.color = "#1aff1a";
+            }
+            
+            let actualSum = sessionRecords.reduce((sum, r) => sum + r.actual, 0);
+            let diffSum = sessionRecords.reduce((sum, r) => sum + r.diff, 0);
+            
+            let currentActualTotal = actualSum + runningSeconds;
+            let currentDiffTotal = diffSum;
+            if (runningSeconds > currentTask.allocated) {
+                currentDiffTotal += (currentTask.allocated - runningSeconds); 
+            }
+            
+            let sign = currentDiffTotal >= 0 ? "+" : "";
+            document.getElementById('stats-display').innerHTML = 
+                `Planned: ${formatHM(totalPlanned)} | Session Time: ${formatHM(currentActualTotal)}<br>Net Balance: ${sign}${formatHM(currentDiffTotal)}`;
+        }
+
+        function togglePause() {
+            isPaused = !isPaused;
+            document.getElementById('pause-btn').innerText = isPaused ? "Resume" : "Pause";
+        }
+
+        function completeCurrentTask(isStop = false) {
+            let diff = currentTask.allocated - runningSeconds;
+            let type = isStop ? "Stopped" : (diff >= 0 ? "Surplus" : "Deficit");
+            let topicName = isStop ? `${currentTask.topic} (Partial)` : currentTask.topic;
+            
+            sessionRecords.push({
+                topic: topicName,
+                allocated: currentTask.allocated,
+                actual: runningSeconds,
+                diff: isStop ? 0 : diff,
+                type: type,
+                task_type: currentTask.task_type,
+                subject: currentTask.subject,
+                chapter: currentTask.chapter
+            });
+            
+            if (isStop) {
+                endSession();
+            } else {
+                currentTaskIndex++;
+                startNextTask();
+            }
+        }
+
+        function endSession() {
+            clearInterval(timerInterval);
+            document.getElementById('time-display').innerText = "Saving...";
+            
+            let remainingTasks = [];
+            if (sessionRecords.length > 0 && sessionRecords[sessionRecords.length - 1].type === "Stopped") {
+                let stoppedTask = queue[currentTaskIndex];
+                let remTime = stoppedTask.allocated - runningSeconds;
+                if (remTime > 0) {
+                    remainingTasks.push({
+                        topic: stoppedTask.topic,
+                        allocated: remTime,
+                        remaining: remTime,
+                        subject: stoppedTask.subject,
+                        chapter: stoppedTask.chapter,
+                        task_type: stoppedTask.task_type
+                    });
+                }
+            }
+            
+            for (let i = currentTaskIndex + 1; i < queue.length; i++) {
+                let t = queue[i];
+                remainingTasks.push({
+                    topic: t.topic,
+                    allocated: t.allocated,
+                    remaining: t.allocated,
+                    subject: t.subject,
+                    chapter: t.chapter,
+                    task_type: t.task_type
+                });
+            }
+            
+            fetch(FIREBASE_SESSIONS_URL, {
+                method: 'POST',
+                body: JSON.stringify({
+                    details: sessionRecords,
+                    remaining_tasks: remainingTasks
+                })
+            }).then(() => {
+                document.getElementById('timer-view').style.display = 'none';
+                document.getElementById('list-view').style.display = 'block';
+                document.querySelectorAll('.task-checkbox').forEach(cb => cb.checked = false);
+                loadTasks(); 
+                loadSessions(); 
+            });
+        }
+
+        // Initialize App
+        loadBlocks();
+        loadTasks();
+        loadSessions();
+    </script>
+</body>
+</html>
