@@ -36,7 +36,7 @@
             background-color: #1e1e1e;
             padding: 15px;
             margin-bottom: 10px;
-            border-left: 4px solid #f1c40f; /* Gold accent to differentiate */
+            border-left: 4px solid #f1c40f; 
             border-radius: 3px;
             line-height: 1.5;
         }
@@ -52,6 +52,25 @@
             font-size: 0.95rem;
         }
         .block-card li { margin-bottom: 6px; }
+
+        /* Styles for Prompt Box */
+        .prompt-card {
+            background-color: #1e1e1e;
+            padding: 15px;
+            border: 1px solid #f1c40f; 
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+        textarea {
+            width: 100%; 
+            height: 150px; 
+            background: transparent; 
+            color: #f1c40f; 
+            border: none; 
+            resize: none; 
+            font-family: inherit; 
+            font-size: 0.95rem;
+        }
 
         /* Styles for Finished Sessions */
         .session-card {
@@ -93,6 +112,8 @@
             font-family: inherit;
         }
         .btn:active { background-color: #1aff1a; color: #000; }
+        .btn-gold { border-color: #f1c40f; color: #f1c40f; }
+        .btn-gold:active { background-color: #f1c40f; color: #000; }
         .btn-red { border-color: #ff4c4c; color: #ff4c4c; }
         .btn-red:active { background-color: #ff4c4c; color: #000; }
         
@@ -106,10 +127,17 @@
 </head>
 <body>
     <div id="list-view">
-        <h2 style="color: #f1c40f; border-bottom: 1px solid #f1c40f;">Blocks Chart</h2>
+        
+        <h2 style="color: #f1c40f; border-bottom: 1px solid #f1c40f;">Calendar Prompt</h2>
+        <div class="prompt-card">
+            <textarea id="gemini-prompt-text" readonly>Loading prompt...</textarea>
+            <button class="btn btn-gold" onclick="copyPrompt()">Copy to Clipboard</button>
+        </div>
+
+        <h2 style="color: #f1c40f; border-bottom: 1px solid #f1c40f; margin-top: 40px;">Suggested Blocks (Plan)</h2>
         <div id="blocks-container">Loading blocks...</div>
 
-        <h2 style="margin-top: 40px;">Sessions Control</h2>
+        <h2 style="margin-top: 40px;">Mobile Topics Library</h2>
         <div id="tasks-container">Loading...</div>
         <button class="btn" id="start-btn" style="display:none;" onclick="startSession()">Start Selected Session</button>
 
@@ -135,6 +163,7 @@
         const FIREBASE_QUEUE_URL = `${FIREBASE_BASE_URL}/queue.json`;
         const FIREBASE_BLOCKS_URL = `${FIREBASE_BASE_URL}/blocks.json`;
         const FIREBASE_SESSIONS_URL = `${FIREBASE_BASE_URL}/mobile_sessions.json`;
+        const FIREBASE_PROMPT_URL = `${FIREBASE_BASE_URL}/gemini_prompt.json`;
         
         let fetchedTasks = {};
         let queue = [];
@@ -154,6 +183,37 @@
             const m = Math.floor((absSecs % 3600) / 60).toString().padStart(2, '0');
             const s = (absSecs % 60).toString().padStart(2, '0');
             return `${sign}${h}:${m}:${s}`;
+        }
+
+        async function loadPrompt() {
+            try {
+                const res = await fetch(FIREBASE_PROMPT_URL);
+                const data = await res.json();
+                if (data && data.prompt) {
+                    document.getElementById('gemini-prompt-text').value = data.prompt;
+                } else {
+                    document.getElementById('gemini-prompt-text').value = "No prompt generated yet. Push from PC Day Planner.";
+                }
+            } catch (e) {
+                document.getElementById('gemini-prompt-text').value = "Error connecting to cloud.";
+            }
+        }
+
+        function copyPrompt() {
+            const textEl = document.getElementById('gemini-prompt-text');
+            textEl.select();
+            textEl.setSelectionRange(0, 99999); 
+            try {
+                navigator.clipboard.writeText(textEl.value).then(() => {
+                    alert("Prompt copied to clipboard!");
+                }).catch(err => {
+                    document.execCommand('copy');
+                    alert("Prompt copied to clipboard!");
+                });
+            } catch(e) {
+                document.execCommand('copy');
+                alert("Prompt copied to clipboard!");
+            }
         }
 
         async function loadBlocks() {
@@ -233,7 +293,6 @@
                     return;
                 }
                 
-                // Show latest sessions first
                 Object.keys(data).reverse().forEach(key => { 
                     const session = data[key];
                     let totalActual = 0;
@@ -408,6 +467,7 @@
         }
 
         // Initialize App
+        loadPrompt();
         loadBlocks();
         loadTasks();
         loadSessions();
